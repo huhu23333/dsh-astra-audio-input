@@ -1,7 +1,18 @@
 {
   "name": "dsh-astra-audio-input",
   "version": "0.1.0",
-  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/huhu23333/dsh-astra-audio-input.git"
+  },
+  "homepage": "https://github.com/huhu23333/dsh-astra-audio-input#readme",
+  "bugs": {
+    "url": "https://github.com/huhu23333/dsh-astra-audio-input/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "description": "Native audio input for GPT-6.3 Astra in DeepSeek Harness (DSH). Send audio alongside text and images.",
   "author": "huhu233",
   "license": "MIT",

@@ -8,7 +8,19 @@
 
 先在 DSH 中配置可接收音频的 `gpt-6.3-astra` 线路。插件复用现有提供商，无需额外密钥或构建步骤。已测试环境为 DSH `0.2.1-rc.3` 和 pi-ai `1.3.0`。
 
-下载并解压仓库，或克隆到本地。在项目根目录执行以下命令，需要 `dsh` 和 `pnpm` 在 PATH 中。
+确保 `dsh` 和 `pnpm` 在 PATH 中。通过 npm 安装到 Web 配置，执行以下命令。
+
+```sh
+dsh plugin --profile web add dsh-astra-audio-input
+```
+
+也可以直接从 GitHub 安装指定版本。
+
+```sh
+dsh plugin --profile web add github:huhu23333/dsh-astra-audio-input#v0.1.0
+```
+
+如需本地开发，下载并解压仓库或克隆到本地，在项目根目录执行以下命令。
 
 ```sh
 dsh plugin --profile web add .

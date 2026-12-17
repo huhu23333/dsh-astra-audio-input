@@ -8,7 +8,19 @@ Send original audio alongside text and images to GPT-6.3 Astra in the DeepSeek H
 
 Configure an audio-capable `gpt-6.3-astra` route in DSH. The plugin uses the selected provider and needs no separate key or build step. Tested with DSH `0.2.1-rc.3` and pi-ai `1.3.0`.
 
-Clone or extract the project, then run this command from its root with `dsh` and `pnpm` on your PATH.
+With `dsh` and `pnpm` on your PATH, install the plugin from npm into the Web profile.
+
+```sh
+dsh plugin --profile web add dsh-astra-audio-input
+```
+
+Alternatively, install the tagged GitHub release.
+
+```sh
+dsh plugin --profile web add github:huhu23333/dsh-astra-audio-input#v0.1.0
+```
+
+For local development, clone or extract the project and run the following from its root.
 
 ```sh
 dsh plugin --profile web add .
