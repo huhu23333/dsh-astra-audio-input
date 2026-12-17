@@ -21,6 +21,19 @@ test('only actual user attachments for Astra opt in, including after session rep
   assert.deepEqual(selectAudio({ ...request, model: 'other' }), [])
 })
 
+test('configured IDs opt in exactly and an empty list disables all audio', () => {
+  const request = { ...options(user('u', clip)), model: 'vendor/custom' }
+  const config = { enabledModels: [modelId, 'vendor/custom'] }
+  assert.equal(selectAudio(request, config).length, 1)
+  assert.equal(selectAudio({ ...request, model: modelId }, config).length, 1)
+  for (const model of ['custom', 'vendor/CUSTOM', 'vendor/custom-extra']) {
+    assert.deepEqual(selectAudio({ ...request, model }, config), [])
+  }
+  assert.deepEqual(selectAudio(request, { enabledModels: [] }), [])
+  assert.deepEqual(selectAudio({ ...request, purpose: 'session-title' }, config), [])
+  assert.deepEqual(selectAudio(options(user('u', clip)), { enabledModels: ['vendor/custom'] }), [])
+})
+
 test('current turn wins budget, older files are explicitly omitted', async () => {
   const list = selectAudio(options(user('a', clip), user('b', clip)))
   const result = await prepareAudio(list, store, 12, undefined, 'openai-completions')

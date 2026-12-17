@@ -2,11 +2,19 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-Send original audio alongside text and images to GPT-6.3 Astra in the DeepSeek Harness (DSH) Web composer. Ask about changes in pitch, compare recordings, or attach an image of a score alongside a performance. Astra can also listen to its own renders with `read_audio`. No transcription service or microphone is required.
+Send original audio alongside text and images to selected models in the DeepSeek Harness (DSH) Web composer. Ask about changes in pitch, compare recordings, or attach an image of a score alongside a performance. An enabled model can also listen to its own renders with `read_audio`. No transcription service or microphone is required.
 
-## Agent listening (0.2.0 and later)
+## Choose models
 
-Select `gpt-6.3-astra` in a writable local workspace. Ask Astra to listen to a render and compare it with a previous version. The tool attaches audio to the next model request and returns file names, ranges, sizes and snapshot paths.
+Open **Plugins → Astra audio input** in DSH Web and scroll to **Models with audio input**. Select models from the catalog or enter an exact model ID and press **Add**. Click × on a selection to remove it. Changes save automatically for every session in the profile.
+
+- IDs are case-sensitive and apply across all providers with the same model ID. Check that each route supports the protocol below.
+- The default is `gpt-6.3-astra` alone. **Disable all** hides the picker, disables `read_audio` and stops adding audio blocks. **Restore default** removes the override.
+- Alternatively, set `enabledModels: [gpt-6.3-astra, my-audio-model]` in the `astra-audio-input` entry config. An empty list disables all models.
+
+## Agent listening
+
+Select an enabled model in a writable local workspace. Ask it to listen to a render and compare it with a previous version. The tool attaches audio to the next model request and returns file names, ranges, sizes and snapshot paths.
 
 ```json
 { "file_path": "output/song.wav", "start_seconds": 30, "duration_seconds": 15 }
@@ -24,23 +32,20 @@ Replay checks the length and digest before using a snapshot and falls back to th
 
 ## Install
 
-Configure an audio-capable `gpt-6.3-astra` route in DSH. The plugin uses the selected provider and needs no separate key or build step. Tested with DSH `0.2.1-rc.3` and pi-ai `1.3.0`.
+Configure an audio-capable route in DSH. The plugin uses the selected provider and needs no separate key or build step. Tested on DSH `0.3.0-rc.3`, pi-ai `1.10.0` and Node.js `24.22.3` with a loopback provider.
 
-For `read_audio`, install this checkout with `dsh plugin --profile web add .` or install the local 0.2.0 package. Ensure `dsh` and `pnpm` are on your PATH. Check the version when installing from npm. Version 0.1.0 only supports manual uploads.
+Model settings require plugin version 0.3.0 or later. Ensure `dsh` and `pnpm` are on your PATH. Check the version when installing from npm.
 
 ```sh
 dsh plugin --profile web add dsh-astra-audio-input
 ```
 
-Alternatively, install the tagged GitHub release.
-
-```sh
-dsh plugin --profile web add github:huhu23333/dsh-astra-audio-input#v0.1.0
-```
+For the local package, run `dsh plugin --profile web add ./dist/dsh-astra-audio-input-0.3.0.tgz`.
 
 For local development, clone or extract the project and run the following from its root.
 
 ```sh
+npm ci --ignore-scripts
 dsh plugin --profile web add .
 ```
 
@@ -48,7 +53,7 @@ Alternatively, install the absolute path to the project directory in the DSH plu
 
 ## Try it
 
-1. Select `gpt-6.3-astra` in a regular Web session and click the waveform button on the left of the composer.
+1. Select an enabled model in a regular Web session and click the waveform button on the left of the composer.
 2. Pick one or more audio files. Wait for uploads to finish. Add images if desired.
 3. Send a question. For a quick check, use the [2.17-second synthetic sample](astra-check.wav) and the following prompt.
 
@@ -61,7 +66,7 @@ Three notes. The pitch rises and then falls. The frequencies are 440 Hz, 880 Hz,
 
 </details>
 
-The waveform picker adds `.astra` to the uploaded copy only. You can also name a copy `demo.astra.wav` and use the standard Web file picker. Unmarked files, pasted paths, and `@` references keep DSH's usual behavior. The plugin adds audio blocks only for the exact model ID above.
+The waveform picker adds `.astra` to the uploaded copy only. You can also name a copy `demo.astra.wav` and use the standard Web file picker. Unmarked files, pasted paths, and `@` references keep DSH's usual behavior. Only enabled models receive audio blocks or have access to `read_audio`.
 
 ## Formats and limits
 
@@ -76,7 +81,7 @@ The waveform picker adds `.astra` to the uploaded copy only. You can also name a
 
 ## Privacy and compatibility
 
-Picking a file uploads it to DSH attachment storage. Sending the message shares the original audio with your Astra provider. Marked clips in context may be sent again during retries, subsequent turns, tool follow-ups, or after switching to another provider serving the same model ID. Check the provider before using sensitive recordings and consider a separate session.
+Picking a file uploads it to DSH attachment storage. Sending the message shares the original audio with the enabled model’s provider. Marked clips in context may be sent again during retries, subsequent turns, tool follow-ups, or after switching to any other enabled model or provider. Disabling a model preserves existing attachments and snapshots. Check the provider before using sensitive recordings and consider a separate session.
 
 The plugin matches durable user attachments to DSH file descriptions by message ID and block position. It adds audio at pi-ai's `onPayload` stage and restores the adapter method on unload. It relies on internal DSH methods including `registration`, `streamWithSnapshot`, `modelDirectories`, and draft operations. After upgrading DSH, rerun the checks in [Contributing](CONTRIBUTING.md).
 

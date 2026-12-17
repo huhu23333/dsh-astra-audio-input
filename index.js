@@ -1,9 +1,16 @@
+import z from '@deepseek-ai/schemastery'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { registerReadAudioTool } from './read-audio.js'
 import { requestCache } from './snapshots.js'
-import { markProjected, prepareAudio, selectAudio, withAudio } from './audio.js'
+import { modelId, markProjected, prepareAudio, selectAudio, withAudio } from './audio.js'
 
 export const inject = ['llm', 'attachments']
+export const Config = z.object({
+  enabledModels: z.array(z.string().min(1).required()).default([modelId]).volatile(),
+  maxBytes: z.number().min(1).default(20 * 1024 * 1024),
+  maxSourceBytes: z.number().min(1).default(100 * 1024 * 1024),
+  maxClipSeconds: z.number().min(1).default(600),
+})
 const supported = new Set(['openai-responses', 'openai-completions', 'openai-codex-responses', 'azure-openai-responses'])
 
 // Keep the adapter's prepared model, authentication, image conversion, stream
@@ -12,7 +19,7 @@ const supported = new Set(['openai-responses', 'openai-completions', 'openai-cod
 async function* dispatch(original, adapter, options, snapshot, call) {
   const { models } = snapshot
   const model = models.getModel(options.provider, options.model)
-  if (!supported.has(model?.api)) throw new Error('Astra 音频需要 OpenAI Responses 或 Chat Completions 协议。')
+  if (!supported.has(model?.api)) throw new Error('原生音频需要 OpenAI Responses 或 Chat Completions 协议。')
   const cache = await requestCache(call.ctx, options)
   const selected = await prepareAudio(call.files, call.store, call.maxBytes, options.signal, model.api, cache)
   const marked = markProjected(options, call.files, selected, call.llm)
@@ -74,10 +81,10 @@ export function apply(ctx, config = {}) {
   })
 
   ctx.on('llm/stream', (options, next) => {
-    const files = selectAudio(options)
+    const files = selectAudio(options, config)
     if (!files.length) return next()
     const adapter = llm.registration?.(options.provider)?.adapter
-    if (!attach(adapter)) return failure('当前 DSH 适配器不支持 Astra 音频，请检查 pi-ai 版本。')
+    if (!attach(adapter)) return failure('当前 DSH 适配器不支持原生音频，请检查 pi-ai 版本。')
     const call = { ctx, options, adapter, files, maxBytes, llm, store: ctx.attachments }
     const stream = scope.run(call, next)
     // A lazy stream starts work on next(), after the waterfall has returned.

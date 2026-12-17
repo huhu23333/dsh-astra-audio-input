@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { basename, resolve, relative, sep, isAbsolute } from 'node:path'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { defineReadAudioTool } from '../read-audio.js'
+import { defineReadAudioTool, registerReadAudioTool } from '../read-audio.js'
 import { modelId, selectAudio, prepareAudio } from '../audio.js'
 
 const sample = await readFile(new URL('../astra-check.wav', import.meta.url))
@@ -51,12 +51,41 @@ async function fixture(t, config = {}) {
   }
   const ctx = { fs, attachments, sandboxPolicy: { resolve: () => policy }, get(key) { return this[key] } }
   const session = { id: 's1', header: { cwd } }
+  const agent = { session, model: { current: () => ({ provider: 'test', model: modelId }) } }
   const tool = defineReadAudioTool(ctx, config)
   const run = (args, signal = new AbortController().signal) => tool.execute(args, {
-    agent: { session }, signal, callId: 'call', deferContext: m => messages.push(m),
+    agent, signal, callId: 'call', deferContext: m => messages.push(m),
   })
-  return { dir, cwd, ctx, run, messages, policy, session, attachments }
+  return { dir, cwd, ctx, run, messages, policy, agent, session, attachments }
 }
+
+test('registry and executor use the current model, including after settings changes', async t => {
+  let ids = [modelId]
+  const config = { enabledModels: { get: () => ids } }
+  const { ctx, agent, run, dir, messages } = await fixture(t, config)
+  let registry
+  ctx.tools = { include(source) { registry = source } }
+  registerReadAudioTool(ctx, config)
+  const tool = registry.get('read_audio', agent)
+  assert.equal(tool.name, 'read_audio')
+  assert.deepEqual(registry.getAll(agent), [tool])
+  assert.equal(registry.get('unrelated', agent), undefined)
+  assert.deepEqual(registry.getAll(), [])
+  agent.model.current = () => ({ provider: 'test', model: 'custom' })
+  assert.equal(registry.get('read_audio', agent), undefined)
+  await assert.rejects(run({ file_path: 'music.wav' }), /not enabled/)
+  assert.equal(messages.length, 0)
+  assert.deepEqual(await readdir(dir), ['work'])
+  ids = ['custom']
+  assert.equal(registry.get('read_audio', agent), tool)
+  await run({ file_path: 'music.wav' })
+  ids = []
+  assert.deepEqual(registry.getAll(agent), [])
+  await assert.rejects(run({ file_path: 'music.wav' }), /not enabled/)
+  agent.model.current = () => undefined
+  await assert.rejects(run({ file_path: 'music.wav' }), /not enabled/)
+  assert.equal(messages.length, 1)
+})
 
 test('workspace snapshots preserve the exact old and new bytes on replay', async t => {
   const { run, cwd, messages, attachments } = await fixture(t)
@@ -120,9 +149,12 @@ test('clips are playable WAVs cut from the requested position', { skip: !ffmpeg 
 })
 
 test('FFmpeg converts FLAC, Opus, AAC and Chat M4A into self-contained snapshots', { skip: !ffmpeg }, async t => {
-  const { run, cwd, ctx, session } = await fixture(t)
-  session.requestHeader = () => ({ config: { provider: 'chat' } })
-  ctx.llm = { registration: () => ({ adapter: { current: () => ({ models: { getModel: () => ({ api: 'openai-completions' }) } }) } }) }
+  const config = { enabledModels: ['custom-audio'] }
+  const { run, cwd, ctx, agent } = await fixture(t, config)
+  agent.model.current = () => ({ provider: 'chat', model: 'custom-audio' })
+  ctx.llm = { registration: () => ({ adapter: { current: () => ({ models: {
+    getModel: (provider, model) => provider === 'chat' && model === 'custom-audio' ? { api: 'openai-completions' } : undefined,
+  } }) } }) }
   for (const ext of ['flac', 'opus', 'aac', 'm4a']) {
     const file_path = `sample.${ext}`
     const encoded = spawnSync('ffmpeg', ['-v', 'error', '-i', 'music.wav', file_path], { cwd, timeout: 5000 })

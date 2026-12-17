@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Astra audio input",
-    "description": "Attach audio or let GPT-6.3 Astra listen to workspace files with read_audio. Input snapshots are kept in the workspace."
+    "description": "Enable audio uploads and read_audio for selected models. Only GPT-6.3 Astra is enabled by default. Audio snapshots are saved in the workspace."
   }
 }

@@ -4,9 +4,16 @@ export const modelId = 'gpt-6.3-astra'
 const mime = { wav: 'audio/wav', mp3: 'audio/mpeg', m4a: 'audio/mp4', webm: 'audio/webm', ogg: 'audio/ogg' }
 const extension = /\.astra\.(wav|mp3|m4a|webm|ogg)$/i
 
+// DSH wraps live settings in a volatile reference. Read it at each decision.
+export function audioEnabled(model, config = {}) {
+  const { enabledModels = [modelId] } = config
+  const ids = Array.isArray(enabledModels) ? enabledModels : enabledModels?.get?.()
+  return typeof model === 'string' && model.length > 0 && Array.isArray(ids) && ids.includes(model)
+}
+
 // The marker is part of the upload name, so replay never depends on a browser cache.
-export function selectAudio(options) {
-  if (options.model !== modelId || options.purpose) return []
+export function selectAudio(options, config) {
+  if (!audioEnabled(options.model, config) || options.purpose) return []
   const files = []
   let latest
   for (const message of options.messages) {
@@ -77,7 +84,7 @@ export async function prepareAudio(files, store, maxBytes, signal, api, cache) {
     const { ref } = file
     try {
       if (!Number.isSafeInteger(ref.bytes) || ref.bytes <= 0 || ref.bytes > left) {
-        throw new Error(`Astra 音频为空或单次请求超过 ${maxBytes} 字节，请缩短音频或改用 MP3。`)
+        throw new Error(`音频为空或单次请求超过 ${maxBytes} 字节，请缩短音频或改用 MP3。`)
       }
       const { format } = file
       if (chat && format !== 'wav' && format !== 'mp3') {

@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { basename, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -84,7 +85,7 @@ test('DSH prepared calls → pi-ai → loopback HTTP, simultaneous sessions and 
   await ctx.plugin(Runtime)
   await ctx.plugin(Store)
   const provider = api => ({ api, baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnv: key,
-    cacheRetention: 'none', models: [{ id: modelId, input: ['text', 'image'] }, { id: 'other' }] })
+    cacheRetention: 'none', models: [{ id: modelId, input: ['text', 'image'] }, { id: 'custom-audio' }, { id: 'other' }] })
   await ctx.plugin(pi, { providers: { resp: provider('openai-responses'), chat: provider('openai-completions') } })
   const fiber = await ctx.plugin(plugin, { maxBytes: 4096 })
   const adapter = ctx.llm.registration('resp').adapter
@@ -132,6 +133,19 @@ test('DSH prepared calls → pi-ai → loopback HTTP, simultaneous sessions and 
   await send('resp', [one, prompt], 's7')
   assert.equal(requests.length, 6)
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /input_audio/)
+
+  const custom = await ctx.plugin(plugin, { enabledModels: ['custom-audio'] })
+  for (const route of ['resp', 'chat']) {
+    assert.deepEqual(await send(route, [one, prompt], 's8', 'custom-audio'), { kind: 'stop' })
+    assert.match(JSON.stringify(requests.at(-1)), /input_audio/)
+    assert.deepEqual(await send(route, [one, prompt], 's9'), { kind: 'stop' })
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)), /input_audio/)
+  }
+  await custom.dispose()
+  const disabled = await ctx.plugin(plugin, { enabledModels: [] })
+  assert.deepEqual(await send('resp', [one, prompt], 's10'), { kind: 'stop' })
+  assert.doesNotMatch(JSON.stringify(requests.at(-1)), /input_audio/)
+  await disabled.dispose()
 })
 
 test('native DSH tool → durable message → workspace recovery → pi-ai HTTP', {
@@ -139,7 +153,10 @@ test('native DSH tool → durable message → workspace recovery → pi-ai HTTP'
 }, async t => {
   const fromDsh = createRequire(resolve(root, 'packages/llm/llm-pi-ai/package.json'))
   const { Context } = await import(fromDsh.resolve('@deepseek-ai/cordis'))
-  const load = name => import(pathToFileURL(resolve(root, 'packages', name, 'lib/index.js')))
+  const load = name => {
+    const file = resolve(root, 'packages', name, 'lib/index.js')
+    return import(pathToFileURL(existsSync(file) ? file : fromDsh.resolve('@deepseek-ai/dsh-' + basename(name))))
+  }
   const dir = await mkdtemp(resolve(tmpdir(), 'astra-native-'))
   const ctx = new Context()
   const requests = []
@@ -165,23 +182,53 @@ test('native DSH tool → durable message → workspace recovery → pi-ai HTTP'
     const mod = await load(p)
     return ctx.plugin(mod.default ?? mod, config)
   }
-  for (const p of ['core/session', 'session/session-projection', 'core/system-prompt', 'core/tools', 'core/tool-executor-native', 'llm/llm']) await mount(p)
+  const sessions = await load('core/session')
+  const modern = !sessions.default
+  let createSession
+  if (modern) {
+    const { ArraySessionData, SessionDataService } = await load('core/session-data')
+    await ctx.plugin(SessionDataService)
+    await mount('core/session-store')
+    createSession = (id, { meta, seed }) => {
+      const log = sessions.checkSessionLog(id, sessions.buildSessionHeader(id, meta), seed, undefined, 'snapshot')
+      const session = ctx.sessions.prepare(new ArraySessionData(log, ctx.sessionData), { mode: 'create' })
+      ctx.sessions.enter(session)
+      ctx.sessions.announce(session)
+      return session
+    }
+  } else {
+    await mount('core/session')
+    createSession = (id, options) => ctx.sessions.create(id, options)
+  }
+  for (const p of ['session/session-projection', 'core/system-prompt', 'core/tools', 'llm/llm']) await mount(p)
+  await mount(modern ? 'core/tool-registry-native' : 'core/tool-executor-native')
   await mount('sandbox/sandbox-policy', { mode: 'workspace-write' })
   await mount('fs/fs-sandbox', { cwd: dir })
   await mount('session/working-directory')
   await mount('attachment/attachment-local', { dshHome: resolve(dir, 'home') })
   await mount('llm/llm-pi-ai', { providers: { mock: { api: 'openai-responses', baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnv: key, models: [{ id: modelId }] } } })
-  const session = ctx.sessions.create('test-audio', { meta: { cwd: dir } })
-  const agent = { id: session.id, session, ctx }
+  const session = createSession('test-audio', { meta: { cwd: dir } })
   const signal = new AbortController().signal
   const modelSelection = { provider: 'mock', model: modelId }
+  let selection = { ...modelSelection, model: 'other' }
+  const agent = { id: session.id, session, ctx, model: { current: () => selection } }
   const fiber = await ctx.plugin(plugin, { maxBytes: 65536 })
-  const inactive = await ctx.tools.resolve({ agent, signal, modelSelection: { ...modelSelection, model: 'other' } })
-  assert.equal(ctx.tools.executable('read_audio', agent, inactive), undefined)
-  inactive.dispose()
-  const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection })
-  t.after(() => toolSet.dispose())
-  const tools = ctx.tools.schemas(agent, toolSet)
+  let toolSet, tools
+  if (modern) {
+    const { projectToolSchema } = await load('core/tools')
+    assert.equal(ctx.tools.get('read_audio', agent), undefined)
+    assert.deepEqual(ctx.tools.getAll(agent), [])
+    selection = modelSelection
+    tools = ctx.tools.getAll(agent).map(tool => projectToolSchema(tool, false))
+  } else {
+    const inactive = await ctx.tools.resolve({ agent, signal, modelSelection: selection })
+    assert.equal(ctx.tools.executable('read_audio', agent, inactive), undefined)
+    inactive.dispose()
+    selection = modelSelection
+    toolSet = await ctx.tools.resolve({ agent, signal, modelSelection })
+    t.after(() => toolSet.dispose())
+    tools = ctx.tools.schemas(agent, toolSet)
+  }
   assert.deepEqual(tools.map(t => t.name), ['read_audio'])
   const source = resolve(dir, 'song.wav')
   async function capture(id, hz) {
@@ -197,10 +244,21 @@ test('native DSH tool → durable message → workspace recovery → pi-ai HTTP'
     session.append('user/message', message, { surfaceOp: 'append' })
     return message.content.find(b => b.type === 'file').attachment
   }
+  if (modern) {
+    selection = { ...modelSelection, model: 'other' }
+    await writeFile(source, wav(330))
+    const rejected = await ctx.tools.execute({ agent, signal, calls: [
+      { type: 'tool-call', id: 'disabled', name: 'read_audio', arguments: JSON.stringify({ file_path: 'song.wav' }) },
+    ] })
+    assert.equal(rejected.results[0].result.isError, true)
+    assert.deepEqual(rejected.additionalContexts, [])
+    assert.equal(existsSync(resolve(dir, '.dsh/astra-audio')), false)
+    selection = modelSelection
+  }
   const a = await capture('call-1', 440)
   await capture('call-2', 880)
   await rm(source)
-  const replay = ctx.sessions.create('replay-audio', { seed: JSON.parse(JSON.stringify(session.snapshotEvents())), meta: { cwd: dir } })
+  const replay = createSession('replay-audio', { seed: JSON.parse(JSON.stringify(session.snapshotEvents())), meta: { cwd: dir } })
   async function send(sess) {
     const prepared = await ctx.llm.prepareCall(modelSelection)
     const chunks = await Array.fromAsync(prepared.stream({ ...prepared.config, messages: sess.deriveMessages(), sessionId: sess.id, tools, signal }))
@@ -219,11 +277,11 @@ test('native DSH tool → durable message → workspace recovery → pi-ai HTTP'
   assert(alias.startsWith(resolve(dir, 'home') + '/'))
   await rm(alias)
   assert.deepEqual(await send(replay), expected, 'workspace must recover missing attachment')
-  const user = ctx.sessions.create('upload', { meta: { cwd: dir } })
+  const user = createSession('upload', { meta: { cwd: dir } })
   const ref = await ctx.attachments.saveFile({ name: 'manual.astra.wav', data: wav(220) })
   user.append('user/message', { id: 'm', source: { kind: 'user' }, role: 'user', content: [{ type: 'file', attachment: ref }] }, { surfaceOp: 'append' })
   assert.equal((await send(user)).length, 1)
   assert.deepEqual(await readFile(resolve(dir, '.dsh/astra-audio', ref.attachmentId.slice(7) + '.wav')), wav(220))
   await fiber.dispose()
-  assert.equal(ctx.tools.get('read_audio'), undefined)
+  assert.equal(ctx.tools.get('read_audio', agent), undefined)
 })

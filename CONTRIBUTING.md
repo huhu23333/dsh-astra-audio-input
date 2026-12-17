@@ -6,22 +6,25 @@ For bug reports, include the DSH and Node.js versions, model ID, API protocol, c
 
 ## 本地检查 · Local checks
 
-开发测试使用 Node.js 24，无需安装 npm 依赖。安装 FFmpeg 可运行五种音频容器测试。集成测试需要一份已构建且已安装依赖的 DeepSeek Harness 源码。
+使用 Node.js 24.22.3 和 FFmpeg。集成测试可使用安装了 DSH 的 npm 项目目录，或已构建且已安装依赖的 DeepSeek Harness 源码目录。
 
-Use Node.js 24. No npm dependencies are needed. FFmpeg enables the five codec fixtures. The integration test needs a built DeepSeek Harness checkout with its dependencies installed.
+Use Node.js 24.22.3 and FFmpeg. Set `DSH_CHECKOUT` to an npm project with DSH installed or a built DeepSeek Harness checkout with its dependencies installed.
 
 ```sh
+npm ci --ignore-scripts
 node --check index.js
 node --check audio.js
 node --check client.js
 npm test
-DSH_CHECKOUT=/path/to/deepseek-harness npm test
+host=$(mktemp -d)
+npm install --prefix "$host" --ignore-scripts @deepseek-ai/dsh@0.3.0-rc.3
+DSH_CHECKOUT="$host" npm test
 npm pack --dry-run --ignore-scripts
 ```
 
-未提供 `DSH_CHECKOUT` 时跳过集成测试。它通过真实 Cordis 和 pi-ai 组件，向本机临时 HTTP 服务发送合成音频，无需真实 API Key。GitHub Actions 运行独立测试及分发包检查。变更适配器时请额外运行集成测试，并在 DSH Web 中验证波形按钮、附件删除、模型切换和普通文件上传。
+未提供 `DSH_CHECKOUT` 时跳过集成测试。它通过真实 Cordis 和 pi-ai 组件，向本机临时 HTTP 服务发送合成音频，无需真实 API Key。GitHub Actions 运行独立测试、DSH 集成测试及分发包检查。变更适配器时请额外运行集成测试，并在 DSH Web 中验证波形按钮、附件删除、模型切换和普通文件上传。
 
-Without `DSH_CHECKOUT`, the integration test is skipped. It exercises Cordis and pi-ai against a temporary loopback server with synthetic audio and no real API key. CI runs the standalone tests and checks the package contents. When changing the adapter, also run the integration test and verify the picker, attachment removal, model switching, and ordinary file uploads in DSH Web.
+Without `DSH_CHECKOUT`, the integration tests are skipped. They run real Cordis and pi-ai components against a temporary loopback server with synthetic audio and no real API key. CI runs the standalone tests, DSH integration tests and package checks. When changing the adapter, also verify model settings, the picker, attachment removal, model switching and ordinary file uploads in DSH Web.
 
 ## 提交变更 · Pull requests
 

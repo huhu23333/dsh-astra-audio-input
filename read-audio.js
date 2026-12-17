@@ -4,7 +4,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { checkHeader, modelId } from './audio.js'
+import { audioEnabled, checkHeader } from './audio.js'
 import { directory, workspace } from './snapshots.js'
 
 const execute = promisify(execFile)
@@ -92,7 +92,7 @@ export function defineReadAudioTool(ctx, config = {}) {
   }
   return {
     name: 'read_audio',
-    description: 'Listen to workspace audio in the next Astra step. Saves local snapshots and sends the selected audio to the model. Choose file_path, file_paths or files (up to 8). FFmpeg handles excerpts and FLAC/AAC/Opus.',
+    description: 'Listen to workspace audio in the next model step. Saves local snapshots and sends the selected audio to the model. Choose file_path, file_paths or files (up to 8). FFmpeg handles excerpts and FLAC/AAC/Opus.',
     parameters: {
       type: 'object', additionalProperties: false,
       properties: {
@@ -115,14 +115,16 @@ export function defineReadAudioTool(ctx, config = {}) {
     async execute(args, exec) {
       const session = exec.agent?.session
       if (!session) throw new Error('read_audio needs an active workspace')
+      const selection = exec.agent.model?.current?.()
+      if (!audioEnabled(selection?.model, config)) throw new Error('Audio input is not enabled for the current model')
       const { signal } = exec
       signal?.throwIfAborted()
       const items = requested(args, maxClipSeconds)
       const cache = await workspace(ctx, session, signal)
       if (!cache.writable) throw new Error('read_audio requires snapshot storage. Workspace is read-only.')
-      const provider = session.requestHeader?.()?.config?.provider
+      const { provider, model } = selection
       const adapter = provider && ctx.get('llm')?.registration?.(provider)?.adapter
-      const chat = adapter?.current?.().models.getModel(provider, modelId)?.api === 'openai-completions'
+      const chat = adapter?.current?.().models.getModel(provider, model)?.api === 'openai-completions'
       let remaining = maxBytes
       const pending = []
       for (const item of items) {
@@ -165,5 +167,15 @@ export function defineReadAudioTool(ctx, config = {}) {
 }
 
 export function registerReadAudioTool(ctx, config) {
-  return ctx.tools.register(defineReadAudioTool(ctx, config), { when: ({ modelSelection }) => modelSelection.model === modelId })
+  const tool = defineReadAudioTool(ctx, config)
+  // 0.3 queries the registry for each agent and checks the same definition
+  // again before dispatch. Older hosts activate tools through register.when.
+  if (typeof ctx.tools.include === 'function') {
+    const enabled = agent => audioEnabled(agent?.model?.current?.()?.model, config)
+    return ctx.tools.include({
+      get: (name, agent) => name === tool.name && enabled(agent) ? tool : undefined,
+      getAll: agent => enabled(agent) ? [tool] : [],
+    })
+  }
+  return ctx.tools.register(tool, { when: ({ modelSelection }) => audioEnabled(modelSelection.model, config) })
 }
