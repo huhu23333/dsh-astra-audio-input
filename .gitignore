@@ -1,0 +1,30 @@
+# Dependencies and test output
+node_modules/
+coverage/
+.nyc_output/
+*.log
+
+# Local builds and repository exports
+/dist/
+*.tgz
+*.bundle
+*.zip
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.npmrc
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Keep local recordings out of source control
+*.[wW][aA][vV]
+*.[mM][pP]3
+*.[mM]4[aA]
+*.[oO][gG][gG]
+*.[wW][eE][bB][mM]
+/recordings/
+!/astra-check.wav

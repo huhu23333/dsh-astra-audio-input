@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Astra 原生音频输入",
+    "description": "用聊天栏的波形按钮添加音频，随文字和图片一起交给 GPT-6.3 Astra 分析。"
+  }
+}
