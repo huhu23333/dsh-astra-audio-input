@@ -25,7 +25,9 @@ jobs:
           node --check index.js
           node --check client.js
           node --check audio.js
-          node --test test/audio.test.js
+          node --check read-audio.js
+          node --check snapshots.js
+          node --test test/audio.test.js test/read-audio.test.js
       - name: Verify distribution files
         run: |
           npm pack --ignore-scripts --json | node --input-type=module -e '
@@ -33,7 +35,7 @@ jobs:
             import assert from "node:assert/strict"
             const [pkg] = JSON.parse(readFileSync(0, "utf8"))
             const files = new Set(pkg.files.map(file => file.path))
-            for (const name of ["LICENSE", "index.js", "client.js", "audio.js", "cordis.patch.yml", "icon.svg", "locale/en.json", "locale/zh.json"]) {
+            for (const name of ["LICENSE", "index.js", "client.js", "audio.js", "read-audio.js", "snapshots.js", "cordis.patch.yml", "icon.svg", "locale/en.json", "locale/zh.json"]) {
               assert(files.has(name), `Missing ${name}`)
             }
           '

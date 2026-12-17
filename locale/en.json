@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Astra audio input",
-    "description": "Use the waveform button to send audio alongside text and images to GPT-6.3 Astra."
+    "description": "Attach audio or let GPT-6.3 Astra listen to workspace files with read_audio. Input snapshots are kept in the workspace."
   }
 }

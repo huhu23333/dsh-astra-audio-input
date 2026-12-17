@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { createHash } from 'node:crypto'
@@ -129,4 +132,98 @@ test('DSH prepared calls → pi-ai → loopback HTTP, simultaneous sessions and 
   await send('resp', [one, prompt], 's7')
   assert.equal(requests.length, 6)
   assert.doesNotMatch(JSON.stringify(requests.at(-1)), /input_audio/)
+})
+
+test('native DSH tool → durable message → workspace recovery → pi-ai HTTP', {
+  skip: !root && 'Set DSH_CHECKOUT to a built DSH checkout', timeout: 20000,
+}, async t => {
+  const fromDsh = createRequire(resolve(root, 'packages/llm/llm-pi-ai/package.json'))
+  const { Context } = await import(fromDsh.resolve('@deepseek-ai/cordis'))
+  const load = name => import(pathToFileURL(resolve(root, 'packages', name, 'lib/index.js')))
+  const dir = await mkdtemp(resolve(tmpdir(), 'astra-native-'))
+  const ctx = new Context()
+  const requests = []
+  const server = createServer(async (req, res) => {
+    let json = ''
+    for await (const chunk of req) json += chunk
+    requests.push(JSON.parse(json))
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end(frames(true))
+  })
+  const key = 'DSH_ASTRA_NATIVE_TEST_KEY'
+  process.env[key] = 'test-only'
+  t.after(async () => {
+    delete process.env[key]
+    server.closeAllConnections()
+    await new Promise(done => server.close(done))
+    await ctx.fiber.dispose()
+    await rm(dir, { recursive: true, force: true })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const mount = async (p, config = {}) => {
+    const mod = await load(p)
+    return ctx.plugin(mod.default ?? mod, config)
+  }
+  for (const p of ['core/session', 'session/session-projection', 'core/system-prompt', 'core/tools', 'core/tool-executor-native', 'llm/llm']) await mount(p)
+  await mount('sandbox/sandbox-policy', { mode: 'workspace-write' })
+  await mount('fs/fs-sandbox', { cwd: dir })
+  await mount('session/working-directory')
+  await mount('attachment/attachment-local', { dshHome: resolve(dir, 'home') })
+  await mount('llm/llm-pi-ai', { providers: { mock: { api: 'openai-responses', baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnv: key, models: [{ id: modelId }] } } })
+  const session = ctx.sessions.create('test-audio', { meta: { cwd: dir } })
+  const agent = { id: session.id, session, ctx }
+  const signal = new AbortController().signal
+  const modelSelection = { provider: 'mock', model: modelId }
+  const fiber = await ctx.plugin(plugin, { maxBytes: 65536 })
+  const inactive = await ctx.tools.resolve({ agent, signal, modelSelection: { ...modelSelection, model: 'other' } })
+  assert.equal(ctx.tools.executable('read_audio', agent, inactive), undefined)
+  inactive.dispose()
+  const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection })
+  t.after(() => toolSet.dispose())
+  const tools = ctx.tools.schemas(agent, toolSet)
+  assert.deepEqual(tools.map(t => t.name), ['read_audio'])
+  const source = resolve(dir, 'song.wav')
+  async function capture(id, hz) {
+    await writeFile(source, wav(hz))
+    const batch = await ctx.tools.execute({ agent, toolSet, signal, calls: [
+      { type: 'tool-call', id, name: 'read_audio', arguments: JSON.stringify({ file_path: 'song.wav' }) },
+    ] })
+    const result = batch.results[0].result
+    assert.equal(result.isError, false, JSON.stringify(result.error))
+    assert.equal(batch.additionalContexts.length, 1)
+    const message = batch.additionalContexts[0]
+    assert.equal(message.source.callId, id)
+    session.append('user/message', message, { surfaceOp: 'append' })
+    return message.content.find(b => b.type === 'file').attachment
+  }
+  const a = await capture('call-1', 440)
+  await capture('call-2', 880)
+  await rm(source)
+  const replay = ctx.sessions.create('replay-audio', { seed: JSON.parse(JSON.stringify(session.snapshotEvents())), meta: { cwd: dir } })
+  async function send(sess) {
+    const prepared = await ctx.llm.prepareCall(modelSelection)
+    const chunks = await Array.fromAsync(prepared.stream({ ...prepared.config, messages: sess.deriveMessages(), sessionId: sess.id, tools, signal }))
+    assert.deepEqual(chunks.at(-1).reason, { kind: 'stop' })
+    const request = requests.at(-1)
+    assert.equal(request.tools[0].name, 'read_audio')
+    return request.input.filter(m => m.role === 'user').flatMap(m => m.content.filter(p => p.type === 'input_audio').map(p => p.audio_url))
+  }
+  const expected = [440, 880].map(hz => `data:audio/wav;base64,${wav(hz).toString('base64')}`)
+  assert.deepEqual(await send(replay), expected)
+  const first = resolve(dir, '.dsh/astra-audio', a.attachmentId.slice(7) + '.wav')
+  await writeFile(first, wav(660))
+  assert.deepEqual(await send(replay), expected, 'tampered cache must fall back to DSH bytes')
+  await writeFile(first, wav(440))
+  const alias = ctx.attachments.fileHostPath(a)
+  assert(alias.startsWith(resolve(dir, 'home') + '/'))
+  await rm(alias)
+  assert.deepEqual(await send(replay), expected, 'workspace must recover missing attachment')
+  const user = ctx.sessions.create('upload', { meta: { cwd: dir } })
+  const ref = await ctx.attachments.saveFile({ name: 'manual.astra.wav', data: wav(220) })
+  user.append('user/message', { id: 'm', source: { kind: 'user' }, role: 'user', content: [{ type: 'file', attachment: ref }] }, { surfaceOp: 'append' })
+  assert.equal((await send(user)).length, 1)
+  assert.deepEqual(await readFile(resolve(dir, '.dsh/astra-audio', ref.attachmentId.slice(7) + '.wav')), wav(220))
+  await fiber.dispose()
+  assert.equal(ctx.tools.get('read_audio'), undefined)
 })

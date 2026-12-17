@@ -27,4 +27,5 @@ Thumbs.db
 *.[oO][gG][gG]
 *.[wW][eE][bB][mM]
 /recordings/
+/.dsh/astra-audio/
 !/astra-check.wav

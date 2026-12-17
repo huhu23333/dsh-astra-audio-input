@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Astra 原生音频输入",
-    "description": "用聊天栏的波形按钮添加音频，随文字和图片一起交给 GPT-6.3 Astra 分析。"
+    "description": "用波形按钮上传，或让 GPT-6.3 Astra 通过 read_audio 听取工作区音频。输入快照保存在工作区。"
   }
 }

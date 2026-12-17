@@ -10,7 +10,8 @@ export function selectAudio(options) {
   const files = []
   let latest
   for (const message of options.messages) {
-    if (message.role !== 'user' || message.source?.kind !== 'user' || !message.id) continue
+    const fromTool = message.source?.kind === 'astra-audio' && typeof message.source.callId === 'string' && message.source.callId.length > 0
+    if (message.role !== 'user' || (!fromTool && message.source?.kind !== 'user') || !message.id) continue
     latest = message.id
     for (const [index, block] of message.content.entries()) {
       if (block.type !== 'file') continue
@@ -21,7 +22,7 @@ export function selectAudio(options) {
   return files.map(file => ({ ...file, current: file.id === latest }))
 }
 
-function checkHeader(bytes, format) {
+export function checkHeader(bytes, format) {
   const tag = (start, end) => bytes.toString('latin1', start, end)
   const valid = {
     wav: bytes.length >= 44 && tag(0, 4) === 'RIFF' && tag(8, 12) === 'WAVE',
@@ -44,12 +45,30 @@ async function readAudio(store, { ref, format }, signal) {
   }
   if (offset !== bytes.length) throw new Error('Astra 音频附件不完整。')
   checkHeader(bytes, format)
+  return bytes
+}
+
+async function encodedAudio(store, file, signal, cache) {
+  if (cache) {
+    try {
+      const copy = await cache.read(file.ref, file.format)
+      checkHeader(copy, file.format)
+      return copy.toString('base64')
+    } catch { signal?.throwIfAborted() }
+  }
+  const bytes = await readAudio(store, file, signal)
+  // Uploads also get a workspace mirror. An unavailable or read-only cache
+  // must not prevent use of the original verified DSH attachment.
+  if (cache?.writable) {
+    try { await cache.save(bytes, file.format) }
+    catch { signal?.throwIfAborted() }
+  }
   return bytes.toString('base64')
 }
 
 // Reserve space for the newest turn first. A bad historical attachment must not
 // lock the session after the user corrects a rejected upload.
-export async function prepareAudio(files, store, maxBytes, signal, api) {
+export async function prepareAudio(files, store, maxBytes, signal, api, cache) {
   const chat = api === 'openai-completions'
   const selected = new Map()
   let left = maxBytes
@@ -64,7 +83,7 @@ export async function prepareAudio(files, store, maxBytes, signal, api) {
       if (chat && format !== 'wav' && format !== 'mp3') {
         throw new Error('Chat Completions 仅支持 WAV、MP3。其他格式请切换到 Responses。')
       }
-      const data = await readAudio(store, file, signal)
+      const data = await encodedAudio(store, file, signal, cache)
       left -= ref.bytes
       selected.set(file, chat
         ? { type: 'input_audio', input_audio: { format, data } }

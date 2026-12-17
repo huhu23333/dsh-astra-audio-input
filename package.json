@@ -1,6 +1,6 @@
 {
   "name": "dsh-astra-audio-input",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/huhu23333/dsh-astra-audio-input.git"
@@ -36,6 +36,8 @@
   "files": [
     "index.js",
     "audio.js",
+    "read-audio.js",
+    "snapshots.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",

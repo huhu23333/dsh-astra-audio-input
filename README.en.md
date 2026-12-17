@@ -2,13 +2,31 @@
 
 [简体中文](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
 
-Send original audio alongside text and images to GPT-6.3 Astra in the DeepSeek Harness (DSH) Web composer. Ask about changes in pitch, compare recordings, or attach an image of a score alongside a performance. The plugin uses no transcription service, transcoder, or microphone.
+Send original audio alongside text and images to GPT-6.3 Astra in the DeepSeek Harness (DSH) Web composer. Ask about changes in pitch, compare recordings, or attach an image of a score alongside a performance. Astra can also listen to its own renders with `read_audio`. No transcription service or microphone is required.
+
+## Agent listening (0.2.0 and later)
+
+Select `gpt-6.3-astra` in a writable local workspace. Ask Astra to listen to a render and compare it with a previous version. The tool attaches audio to the next model request and returns file names, ranges, sizes and snapshot paths.
+
+```json
+{ "file_path": "output/song.wav", "start_seconds": 30, "duration_seconds": 15 }
+```
+
+- Omit both times for a whole file. Relative paths use the session's working directory. All paths must resolve inside the workspace.
+- Use `file_paths` for up to eight paths sharing a time range, or `files` for separate ranges using objects like the example. Choose exactly one input form.
+- Full WAV and MP3 files pass through directly. Excerpts, FLAC, AAC, Opus and additional supported formats on Chat routes use FFmpeg on the host PATH to produce 44.1 kHz stereo PCM WAV. Defaults are 100 MiB per source (`maxSourceBytes`) and 600 seconds per explicit duration (`maxClipSeconds`). The entire payload must still fit `maxBytes`. Use short excerpts for long recordings.
+
+## Workspace snapshots
+
+The tool saves the audio actually sent, including just the selected excerpt when clipping, to `.dsh/astra-audio/<SHA-256>.<format>` under the workspace root and to DSH attachment storage. Identical bytes and format reuse a snapshot. Renaming, replacing or deleting a source leaves earlier audio intact. Call the tool again to hear an updated render. Marked manual uploads also get a best-effort mirror when sent. In read-only mode the tool refuses writes and uploads continue via DSH storage.
+
+Replay checks the length and digest before using a snapshot and falls back to the DSH attachment if necessary. After budget eviction or context compaction, use the returned snapshot path to listen again. Provider prompt cache hits cannot be guaranteed. Snapshots contain actual audio, are shared across sessions in the workspace and do not expire. A local Git ignore rule is created in the cache directory. Remove it with its contents when old versions are no longer needed. DSH retains its attachments separately.
 
 ## Install
 
 Configure an audio-capable `gpt-6.3-astra` route in DSH. The plugin uses the selected provider and needs no separate key or build step. Tested with DSH `0.2.1-rc.3` and pi-ai `1.3.0`.
 
-With `dsh` and `pnpm` on your PATH, install the plugin from npm into the Web profile.
+For `read_audio`, install this checkout with `dsh plugin --profile web add .` or install the local 0.2.0 package. Ensure `dsh` and `pnpm` are on your PATH. Check the version when installing from npm. Version 0.1.0 only supports manual uploads.
 
 ```sh
 dsh plugin --profile web add dsh-astra-audio-input
